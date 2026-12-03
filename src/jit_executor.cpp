@@ -1,8 +1,12 @@
 #include "jit_executor.hpp"
 
-#include <bit_ops.hpp>
+#include <cstddef>
+
+#include "bit_ops.hpp"
+
 
 #define INCR_PTR data.cc.add  (data.pc_val, sizeof(Word))
+
 
 void JitExec::execute_next_block() {
   Register start_pc = pc();
@@ -40,7 +44,15 @@ void JitExec::execute_next_block() {
 }
 
 void JitExec::execute_translated(JitFunc func) {
-  BlckExitCode result = func(cpu_, guest_ptr(0, kMemorySize));
+  WriteEvent event{};
+  BlckExitCode result = func(cpu_, guest_ptr(0, kMemorySize), &event);
+
+  if (event.size != 0) {
+    record_write(event.addr, event.size);
+  }
+
+  apply_jit_pending_writes();
+
   if (result != kSyscall) {
     return;
   }
@@ -63,10 +75,11 @@ JitExec::JitFunc JitExec::translate(const BasicBlock &block) {
   asmjit::x86::Compiler cc(&code);
 
   auto* func = cc.add_func(
-      asmjit::FuncSignature::build<BlckExitCode, CoreState*, Byte*>());
+      asmjit::FuncSignature::build<BlckExitCode, CoreState*, Byte*, WriteEvent*>());
 
   JitData data{
     cc,
+    cc.new_gp_ptr(),
     cc.new_gp_ptr(),
     cc.new_gp_ptr(),
     cc.new_gp32(),
@@ -78,6 +91,7 @@ JitExec::JitFunc JitExec::translate(const BasicBlock &block) {
 
   func->set_arg(0, data.state);
   func->set_arg(1, data.ram);
+  func->set_arg(2, data.write_event);
 
   cc.mov(data.pc_val, pc_to_dword_ptr(data.state));
   cc.mov(data.status, kSuccess);
@@ -103,6 +117,40 @@ void JitExec::interpret(const BasicBlock &block) {
   for (const Instr& instr : block) {
     executor(instr);
   }
+
+  apply_jit_pending_writes();
+}
+
+void JitExec::apply_jit_pending_writes() {
+  for (const WriteEvent& write : pending_writes_) {
+    const std::size_t write_end = write.addr + write.size;
+
+    for (auto it = bb_cache_.begin(); it != bb_cache_.end();) {
+      const std::size_t block_start = it->first;
+      const std::size_t block_end   =
+        block_start + it->second.instructions.size() * sizeof(Word);
+
+      if (write.addr < block_end && block_start < write_end) {
+
+        IF_DEBUG(
+          std::cerr << "[smc] invalidate block PC=" << block_start
+                    << " size=" << block_end - block_start << '\n';
+        )
+
+        auto compiled = bt_cache_.find(it->first);
+        if (compiled != bt_cache_.end()) {
+          runtime_.release(compiled->second);
+          bt_cache_.erase(compiled);
+        }
+
+        it = bb_cache_.erase(it);
+      } else {
+        it++;
+      }
+    }
+  }
+
+  Executor::apply_pending_writes();
 }
 
 asmjit::x86::Mem JitExec::reg_to_dword_ptr(const asmjit::x86::Gp& state,
@@ -204,6 +252,10 @@ void JitExec::translate_st(const Instr &instr, const JitData &data) {
   data.cc.add(data.addr, offset);
   data.cc.mov(data.tmp1, reg_to_dword_ptr(data.state, instr.field2));
   data.cc.mov(asmjit::x86::dword_ptr(data.ram, data.addr), data.tmp1);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, addr)), data.addr);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, size)), sizeof(Word));
 
   INCR_PTR;
 }
@@ -227,6 +279,10 @@ void JitExec::translate_stp(const Instr &instr, const JitData &data) {
   data.cc.mov(asmjit::x86::dword_ptr(
                 data.ram, data.addr, 0, 
                 sizeof(Word)), data.tmp1);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, addr)), data.addr);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, size)), 2 * sizeof(Word));
 
   INCR_PTR;
 }
@@ -277,6 +333,10 @@ void JitExec::translate_sti(const Instr &instr, const JitData &data) {
   data.cc.add(data.addr, offset);
   data.cc.mov(data.tmp1, reg_to_dword_ptr(data.state, instr.field2));
   data.cc.mov(asmjit::x86::dword_ptr(data.ram, data.addr), data.tmp1);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, addr)), data.addr);
+  data.cc.mov(asmjit::x86::qword_ptr(
+      data.write_event, offsetof(WriteEvent, size)), sizeof(Word));
   data.cc.mov(reg_to_dword_ptr(data.state, instr.field1), data.addr.r32());
 
   INCR_PTR;

@@ -35,3 +35,15 @@ INSTANTIATE_TEST_SUITE_P(LdTest   , InterpreterTest, testing::Values("tests/bin/
 INSTANTIATE_TEST_SUITE_P(SbitTest , InterpreterTest, testing::Values("tests/bin/sbit.test"));
 INSTANTIATE_TEST_SUITE_P(AddTest  , InterpreterTest, testing::Values("tests/bin/add.test" ));
 INSTANTIATE_TEST_SUITE_P(AddiTest , InterpreterTest, testing::Values("tests/bin/addi.test"));
+
+TEST(InterpreterJitTest, InvalidatesModifiedCode) {
+  Interpreter interpreter{Interpreter::Mode::Jit};
+  ASSERT_EQ(interpreter.load_program("tests/bin/smc.test"), EXIT_SUCCESS);
+
+  for (int i = 0; i < 200 && !interpreter.terminated(); ++i) {
+    interpreter.iter();
+  }
+
+  ASSERT_TRUE(interpreter.terminated());
+  EXPECT_EQ(interpreter.exit_code(), EXIT_SUCCESS);
+}

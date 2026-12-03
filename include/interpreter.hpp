@@ -1,9 +1,10 @@
 #pragma once
 
 #include <string>
-#include <utility>
 
-#include "cpu.hpp"
+#include "executor.hpp"
+#include "base_executor.hpp"
+#include "threaded_executor.hpp"
 #include "jit_executor.hpp"
 
 class Interpreter {
@@ -22,6 +23,8 @@ public:
       case Mode::Jit:
         return &jit;
     }
+
+    throw std::runtime_error("interpreter: unknown type of executor.");
   }
 
   Interpreter(Mode mode = Mode::Bytecode)
