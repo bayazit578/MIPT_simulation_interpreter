@@ -3,8 +3,10 @@
 #include <unordered_map>
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
+#include <iostream>
 
-#include "cpu.hpp"
+#include "executor.hpp"
+#include "base_executor.hpp"
 
 constexpr  std::uint32_t kThreshold = 10;
 
@@ -23,12 +25,12 @@ private:
     std::uint32_t exec_cnt {0};
   };
 
-  enum BlckExitCode : std::uint32_t{
+  enum BlckExitCode : std::uint32_t {
     kSuccess,
     kSyscall
   };
 
-  using JitFunc = BlckExitCode (*)(CoreState*, Byte*);
+  using JitFunc = BlckExitCode (*)(CoreState*, Byte*, WriteEvent*);
 
   std::unordered_map<Register, BasicBlockTemp> bb_cache_;
   std::unordered_map<Register, JitFunc>        bt_cache_;
@@ -38,6 +40,7 @@ private:
 
     asmjit::x86::Gp state;
     asmjit::x86::Gp ram;
+    asmjit::x86::Gp write_event;
 
     asmjit::x86::Gp tmp1;
     asmjit::x86::Gp tmp2;
@@ -51,7 +54,8 @@ private:
   void    interpret(const BasicBlock &block);
 
   void execute_translated(JitFunc func);
-  void translate_instr   (const Instr &instr, const JitData &data);
+  void apply_jit_pending_writes();
+  void translate_instr(const Instr &instr, const JitData &data);
 
   void translate_clz (const Instr &instr, const JitData &data);
   void translate_li  (const Instr &instr, const JitData &data);

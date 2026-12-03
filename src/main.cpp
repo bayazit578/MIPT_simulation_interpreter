@@ -1,6 +1,6 @@
 #include <cxxopts.hpp>
+#include <iostream>
 
-#include "cpu.hpp"
 #include "interpreter.hpp"
 
 int main(const int argc, const char *const *argv) {

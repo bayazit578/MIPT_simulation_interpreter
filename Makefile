@@ -1,8 +1,11 @@
-SRC          = src/main.cpp src/cpu.cpp src/interpreter.cpp src/jit_executor.cpp src/elf_ext.cpp src/bit_ops.cpp
+SRC          = src/main.cpp src/executor.cpp src/base_executor.cpp \
+							 src/threaded_executor.cpp src/jit_executor.cpp \
+							 src/interpreter.cpp src/elf_ext.cpp src/bit_ops.cpp
 INCLUDE_DIRS = include
 OUT_DIR      = build
 OBJ          = $(patsubst src/%.cpp,$(OUT_DIR)/%.o,$(SRC))
 EXEC         = interpreter
+DEBUG_EXEC   = debug_interpreter
 
 # bindings
 BINDINGS = src/bindings.so
@@ -32,7 +35,7 @@ RUBY_INCLUDE      = $(shell ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("ru
 RUBY_ARCH_INCLUDE = $(shell ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("rubyarchhdrdir")')
 CXXFLAGS_GP       = -std=c++20 -I$(RICE_INCLUDE) -I$(RUBY_INCLUDE) -I$(RUBY_ARCH_INCLUDE) -IELFIO -lasmjit
 CXXFLAGS_RUN      = -DNDEBUG
-CXXFLAGS_DEBUG    = -O2 -g
+CXXFLAGS_DEBUG    = -O2 -g -DDEBUG
 CXXFLAGS_ASAN     = -fcheck-new -fsized-deallocation -fstack-protector \
                     -fstrict-overflow -flto-odr-type-merging -fno-omit-frame-pointer \
                     -pie -fPIE \
@@ -40,7 +43,7 @@ CXXFLAGS_ASAN     = -fcheck-new -fsized-deallocation -fstack-protector \
 CXXFLAGS_TESTS    = -lgtest_main -lgtest
 
 
-.PHONY: all run clean tests crc32 sort
+.PHONY: all debug run clean tests crc32 sort smc
 
 
 all: $(OUT_DIR)/$(EXEC) $(BINDINGS)
@@ -51,6 +54,16 @@ $(OUT_DIR)/$(EXEC): $(OBJ)
 $(OUT_DIR)/%.o: src/%.cpp
 	@mkdir -p $(@D)
 	@$(CXX) $(CXXFLAGS_GP) -I$(INCLUDE_DIRS) $(CXXFLAGS_RUN) -c $< -o $@
+
+
+debug: $(OUT_DIR)/$(DEBUG_EXEC)
+
+$(OUT_DIR)/$(DEBUG_EXEC): $(OBJ)
+	@$(CXX) $(OBJ) -o $@ -lasmjit
+
+$(OUT_DIR)/%.o: src/%.cpp
+	@mkdir -p $(@D)
+	@$(CXX) $(CXXFLAGS_GP) $(CXXFLAGS_DEBUG) -I$(INCLUDE_DIRS) $(CXXFLAGS_RUN) -c $< -o $@
 
 
 bindings: $(BINDINGS)
@@ -81,8 +94,8 @@ $(FIB_BIN) $(FIB_TEST_BIN): tests/fibonacci.asm asm.rb
 
 crc32: $(CRC_ASM_BIN) $(OUT_DIR)/crc32/$(CRC_EXEC)
 	hyperfine -w 3 -r 10 './$(OUT_DIR)/crc32/$(CRC_EXEC) -m b -i $(CRC_ASM_BIN)' \
-												'./$(OUT_DIR)/crc32/$(CRC_EXEC) -m t -i $(CRC_ASM_BIN)' \
-											  './$(OUT_DIR)/crc32/$(CRC_EXEC) -m j -i $(CRC_ASM_BIN)'
+											 './$(OUT_DIR)/crc32/$(CRC_EXEC) -m t -i $(CRC_ASM_BIN)' \
+											 './$(OUT_DIR)/crc32/$(CRC_EXEC) -m j -i $(CRC_ASM_BIN)'
 
 $(OUT_DIR)/crc32/$(CRC_EXEC): $(OBJ)
 	@mkdir -p $(@D)
@@ -90,9 +103,9 @@ $(OUT_DIR)/crc32/$(CRC_EXEC): $(OBJ)
 
 
 sort: $(SORT_ASM_BIN) $(OUT_DIR)/sort/$(SORT_EXEC)
-	hyperfine -w 3 -r 10 './$(OUT_DIR)/sort/$(SORT_EXEC) -m b -i $(SORT_ASM_BIN)' \
-										   './$(OUT_DIR)/sort/$(SORT_EXEC) -m t -i $(SORT_ASM_BIN)' \
-										   './$(OUT_DIR)/sort/$(SORT_EXEC) -m j -i $(SORT_ASM_BIN)' 
+	@hyperfine -w 3 -r 10 './$(OUT_DIR)/sort/$(SORT_EXEC) -m b -i $(SORT_ASM_BIN)' \
+										    './$(OUT_DIR)/sort/$(SORT_EXEC) -m t -i $(SORT_ASM_BIN)' \
+										    './$(OUT_DIR)/sort/$(SORT_EXEC) -m j -i $(SORT_ASM_BIN)' 
 
 $(OUT_DIR)/sort/$(SORT_EXEC): $(OBJ)
 	@mkdir -p $(@D)
@@ -100,13 +113,17 @@ $(OUT_DIR)/sort/$(SORT_EXEC): $(OBJ)
 
 
 branches: $(BRANCHES_ASM_BIN) $(OUT_DIR)/branches/$(BRANCHES_EXEC)
-	hyperfine -w 3 -r 10 './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m b -i $(BRANCHES_ASM_BIN)' \
-											 './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m t -i $(BRANCHES_ASM_BIN)' \
-											 './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m j -i $(BRANCHES_ASM_BIN)'
+	@hyperfine -w 3 -r 10 './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m b -i $(BRANCHES_ASM_BIN)' \
+											  './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m t -i $(BRANCHES_ASM_BIN)' \
+											  './$(OUT_DIR)/branches/$(BRANCHES_EXEC) -m j -i $(BRANCHES_ASM_BIN)'
 
 $(OUT_DIR)/branches/$(BRANCHES_EXEC): $(OBJ)
 	@mkdir -p $(@D)
 	@$(CXX) $(OBJ) -o $@ -lasmjit
+
+
+smc: $(OUT_DIR)/$(DEBUG_EXEC) tests/bin/smc.test
+	@./$(OUT_DIR)/$(DEBUG_EXEC) -m j -i tests/bin/smc.test
 
 
 run: all
